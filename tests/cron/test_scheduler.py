@@ -2378,6 +2378,50 @@ class TestCronContinuableSurfaceInChannel:
             "does not match where the brief actually landed"
         )
 
+    def test_in_channel_keeps_a_thread_the_deliver_target_names(self):
+        """An explicit ``platform:chat:thread`` deliver target is the user's choice of thread: in_channel
+        flattening must not drop it. Only inherited threads (deliver=origin) are flattened."""
+        from concurrent.futures import Future
+        from gateway.config import Platform
+
+        captured = {}
+
+        class _SpyRouter:
+            def __init__(self, *a, **k):
+                pass
+
+            async def _deliver_to_platform(self, target, text, metadata, transport=None):
+                captured["target"] = target
+                return {"success": True, "message_id": "msg_1"}
+
+        def fake_run_coro(coro, _loop):
+            future = Future()
+            try:
+                import asyncio as _asyncio
+                future.set_result(_asyncio.run(coro))
+            except BaseException as _e:
+                future.set_exception(_e)
+            return future
+
+        adapter = self._slack_adapter(supports_inchannel=True)
+        loop = MagicMock()
+        loop.is_running.return_value = True
+        job = {
+            "id": "explicit-thread-job", "name": "Thread report",
+            "deliver": "slack:C0AKA420PQC:1787188000.000100",
+            "origin": {"platform": "slack", "chat_id": "C0AKA420PQC", "user_id": "U_HUMAN"},
+        }
+        with patch("gateway.config.load_gateway_config",
+                   return_value=self._slack_cfg({"slack": {"cron_continuable_surface": "in_channel"}})), \
+             patch("cron.scheduler.load_config", return_value={"cron": {"wrap_response": False}}), \
+             patch("cron.scheduler_delivery._open_continuable_cron_thread"), \
+             patch("asyncio.run_coroutine_threadsafe", side_effect=fake_run_coro), \
+             patch("gateway.mirror.mirror_to_session", return_value=True), \
+             patch("gateway.delivery.DeliveryRouter", _SpyRouter), \
+             patch("cron.scheduler_delivery._seed_cron_channel_session", return_value=True):
+            _deliver_result(job, "Report.", adapters={Platform.SLACK: adapter}, loop=loop)
+        assert captured["target"].thread_id == "1787188000.000100", captured["target"]
+
     def test_origin_scope_id_rides_delivery_metadata(self):
         """REGRESSION (restart-shaped): the connector's fail-closed tenant
         guard resolves the workspace from metadata.scope_id. After a gateway

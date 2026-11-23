@@ -1650,7 +1650,12 @@ def _prepare_target_delivery(
         # Force flat (D2): an inherited thread_id would never match the flat seed (None). Gated
         # on `inchannel_continuable` (SAME gate as the seed) AND `live_adapter_ready` (fallback
         # never seeds). Stay AFTER mirror_this_target/origin_user_id (need ORIGINAL thread_id).
-        thread_id = None
+        # EXCEPTION: an explicit ``platform:chat:thread`` deliver target is user intent — honor
+        # the thread instead of flattening it away. Inherited thread_ids (deliver=origin or an
+        # explicit target that inherited the origin thread) still flatten to keep the flat seed
+        # resolvable by plain channel replies.
+        if not (str(target.get("_resolved_from") or "") == "explicit" and target.get("thread_id")):
+            thread_id = None
 
     # Thread-preferred continuable cron: open a DEDICATED thread; its session is seeded after a
     # successful send. DM-only platforms return None → mirror the origin DM. in_channel SKIPS
